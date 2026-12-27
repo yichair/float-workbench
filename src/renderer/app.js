@@ -42,6 +42,7 @@ const ui = {
   calYear: today.getFullYear(),
   calMonth: today.getMonth(),
   projectFilter: 'all',
+  monthProjectIds: [], // 月视图分组多选；空数组表示全部分组
   search: '',
   editTaskId: null,
   editingProjectId: null,
@@ -172,6 +173,12 @@ function matchesFilter(t) {
   if (!q) return true;
   return [t.title, t.requirement].join(' ').toLowerCase().includes(q);
 }
+function matchesMonthFilter(t) {
+  if (ui.monthProjectIds.length && !ui.monthProjectIds.includes(t.projectId || 'none')) return false;
+  const q = ui.search.trim().toLowerCase();
+  if (!q) return true;
+  return [t.title, t.requirement].join(' ').toLowerCase().includes(q);
+}
 
 function hexToRgba(hex, a) {
   const n = parseInt(hex.slice(1), 16);
@@ -290,6 +297,21 @@ function dateBarHtml() {
     <button type="button" class="date-nav" data-action="next-day" title="后一天">›</button>
   </div>`;
 }
+function monthFilterBarHtml() {
+  const allActive = ui.monthProjectIds.length === 0;
+  const chips = [`<button type="button" class="chip ${allActive ? 'active' : ''}" data-month-filter="all" title="显示全部分组">全部分组</button>`];
+  chips.push(...state.projects.map((p) => {
+    const active = ui.monthProjectIds.includes(p.id);
+    return `<button type="button" class="chip ${active ? 'active' : ''}" data-month-filter="${esc(p.id)}" title="${active ? '点击取消显示' : '点击显示'}分组「${esc(p.name)}」">
+      <span class="dot" style="background:${p.color}"></span>${esc(p.name)}${p.archived ? '（归档）' : ''}
+    </button>`;
+  }));
+  const noneActive = ui.monthProjectIds.includes('none');
+  chips.push(`<button type="button" class="chip ${noneActive ? 'active' : ''}" data-month-filter="none" title="${noneActive ? '点击取消显示' : '点击显示'}未分组任务">
+    <span class="dot" style="background:#98a3b8"></span>未分组
+  </button>`);
+  return `<div class="project-bar mv-filters">${chips.join('')}</div>`;
+}
 function monthViewHtml() {
   const y = ui.calYear, m = ui.calMonth;
   const first = new Date(y, m, 1);
@@ -298,7 +320,7 @@ function monthViewHtml() {
   const total = Math.ceil((lead + daysInMonth) / 7) * 7;
   const start = new Date(y, m, 1 - lead);
   const todayStr = localDate(new Date());
-  const tasks = state.tasks.filter(matchesFilter);
+  const tasks = state.tasks.filter(matchesMonthFilter);
   const cells = [];
   for (let i = 0; i < total; i++) {
     const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
@@ -330,6 +352,7 @@ function monthViewHtml() {
       <div class="spacer"></div>
       <div class="search-box" style="max-width:190px">${icon('search')}<input class="search-input" id="searchInput" placeholder="" value="${esc(ui.search)}" /></div>
     </div>
+    ${monthFilterBarHtml()}
     <div class="mc-grid">${weeks}${cells.join('')}</div>
   </div>`;
 }
@@ -860,6 +883,30 @@ function openSettings() {
 
 /* ---------- 事件绑定 ---------- */
 function bindEvents() {
+  const dragHandle = $('#panelDragHandle');
+  if (dragHandle && !isFull && api.panelDragStart) {
+    let pressed = false, startX = 0, startY = 0, moved = 0;
+    dragHandle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('.top-actions')) return;
+      pressed = true; moved = 0;
+      startX = e.clientX; startY = e.clientY;
+      dragHandle.setPointerCapture(e.pointerId);
+      api.panelDragStart();
+    });
+    dragHandle.addEventListener('pointermove', (e) => {
+      if (!pressed) return;
+      moved = Math.max(moved, Math.hypot(e.clientX - startX, e.clientY - startY));
+      if (moved > 3) api.panelDragMove();
+    });
+    const endDrag = async () => {
+      if (!pressed) return;
+      pressed = false;
+      await api.panelDragEnd();
+    };
+    dragHandle.addEventListener('pointerup', endDrag);
+    dragHandle.addEventListener('pointercancel', endDrag);
+  }
+
   let lastProjectTabClick = { id: null, time: 0 };
   document.addEventListener('click', async (e) => {
     if (!e.target.closest('.custom-select') && !e.target.closest('.select-menu')) closeAllSelectMenus();
@@ -891,6 +938,18 @@ function bindEvents() {
         ui.projectFilter = state.projects[0] ? state.projects[0].id : 'none';
       } else if (ui.tab === 'all') {
         ui.projectFilter = 'all';
+      }
+      render(); return;
+    }
+
+    const monthFilter = e.target.closest('[data-month-filter]');
+    if (monthFilter) {
+      const key = monthFilter.dataset.monthFilter;
+      if (key === 'all') ui.monthProjectIds = [];
+      else {
+        const i = ui.monthProjectIds.indexOf(key);
+        if (i >= 0) ui.monthProjectIds.splice(i, 1);
+        else ui.monthProjectIds.push(key);
       }
       render(); return;
     }
@@ -1066,6 +1125,7 @@ function bindEvents() {
       state.tasks.forEach((t) => { if (t.projectId === pid) t.projectId = null; });
       state.projects = state.projects.filter((p) => p.id !== pid);
       if (ui.projectFilter === pid) ui.projectFilter = state.projects[0] ? state.projects[0].id : 'none';
+      ui.monthProjectIds = ui.monthProjectIds.filter((id) => id !== pid);
       await saveNow(); closeProjectDialog(); render(); toast('已删除分组');
     } else if (action === 'settings') openSettings();
     else if (action === 'close-settings') $('#settingsDialog').classList.add('hidden');
@@ -1384,6 +1444,8 @@ async function init() {
       if (ui.projectFilter !== 'all' && ui.projectFilter !== 'none' && !projectOf(ui.projectFilter)) {
         ui.projectFilter = 'none';
       }
+      const validMonthIds = new Set([...state.projects.map((p) => p.id), 'none']);
+      ui.monthProjectIds = ui.monthProjectIds.filter((id) => validMonthIds.has(id));
       render();
     });
   }

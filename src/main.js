@@ -41,6 +41,8 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const isDev = process.argv.includes('--dev');
+const DEFAULT_SYNC_DIR = '/Users/july/Documents/三端同步/待办数据';
+const SYNC_DIR = process.env.WORKBENCH_SYNC_DIR || DEFAULT_SYNC_DIR;
 const TRAY_ICON_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAANElEQVR4nGNgGLTAv+b/f2RMtkaSDCKkmaAhFBlArGachgwDAwY+Fog1BK9mfAYRrZHuAAA4fzgAfyHn6gAAAABJRU5ErkJggg==';
 
@@ -50,6 +52,9 @@ let panelWin = null;
 let fullWin = null;
 let tray = null;
 let dragState = null;
+let panelDragState = null;
+let syncWatcher = null;
+let syncWatchTimer = null;
 let currentBallPos = null;
 let shortcutInfo = { accelerator: 'Alt+Space', ok: true, error: null };
 let fullShortcutInfo = { accelerator: '', ok: true, error: null };
@@ -70,9 +75,9 @@ function clampBallPos(pos) {
 
 function persistBallPos(pos) {
   currentBallPos = pos;
-  const state = store.load();
-  state.settings.ballPos = pos;
-  store.save(state);
+  const settings = store.load().settings;
+  settings.ballPos = pos;
+  store.saveLocalSettings(settings);
 }
 
 function registerOneShortcut(label, accelerator, handler) {
@@ -155,6 +160,22 @@ function placePanelNearBall() {
   panelWin.setBounds({ x: Math.round(x), y: Math.round(y), width: size.width, height: size.height });
 }
 
+function clampPanelPos(pos) {
+  const size = panelWin.getBounds();
+  const display = screen.getDisplayMatching({ x: pos.x, y: pos.y, width: size.width, height: size.height });
+  const wa = display.workArea;
+  return {
+    x: Math.round(Math.min(Math.max(pos.x, wa.x + 4), wa.x + wa.width - size.width - 4)),
+    y: Math.round(Math.min(Math.max(pos.y, wa.y + 4), wa.y + wa.height - size.height - 4)),
+  };
+}
+
+function persistPanelPos(pos) {
+  const settings = store.load().settings;
+  settings.panelPos = pos;
+  store.saveLocalSettings(settings);
+}
+
 function createPanel() {
   panelWin = new BrowserWindow({
     width: 520,
@@ -164,6 +185,7 @@ function createPanel() {
     frame: false,
     transparent: true,
     alwaysOnTop: true,
+    movable: true,
     visibleOnAllWorkspaces: true,
     skipTaskbar: true,
     fullscreenable: false,
@@ -196,14 +218,25 @@ function createPanel() {
   });
 }
 
+function positionAndShowPanel() {
+  const saved = store.load().settings.panelPos;
+  if (saved) {
+    const size = panelWin.getBounds();
+    const pos = clampPanelPos(saved);
+    panelWin.setBounds({ ...pos, width: size.width, height: size.height });
+  } else {
+    placePanelNearBall();
+  }
+  // showInactive：呼出时不主动抢当前前台应用的焦点
+  panelWin.showInactive();
+}
+
 function togglePanel() {
   if (!panelWin) return;
   if (panelWin.isVisible()) {
     panelWin.hide();
   } else {
-    placePanelNearBall();
-    // showInactive：呼出时不主动抢当前前台应用的焦点
-    panelWin.showInactive();
+    positionAndShowPanel();
   }
 }
 
@@ -302,6 +335,7 @@ function setupIpc() {
   ipcMain.handle('app:meta', () => ({
     version: app.getVersion(),
     dataPath: store.filePath,
+    syncPath: store.syncDir,
     ...shortcutInfo,
     fullShortcut: fullShortcutInfo.accelerator,
     fullShortcutOk: fullShortcutInfo.ok,
@@ -313,10 +347,10 @@ function setupIpc() {
     const panelAcc = typeof p.panel === 'string' && p.panel.trim() ? p.panel.trim() : 'Alt+Space';
     const fullAcc = typeof p.full === 'string' ? p.full.trim() : '';
     const result = registerShortcuts(panelAcc, fullAcc);
-    const state = store.load();
-    state.settings.shortcut = result.panel.ok ? result.panel.accelerator : state.settings.shortcut;
-    state.settings.fullShortcut = fullAcc;
-    store.save(state);
+    const settings = store.load().settings;
+    settings.shortcut = result.panel.ok ? result.panel.accelerator : settings.shortcut;
+    settings.fullShortcut = fullAcc;
+    store.saveLocalSettings(settings);
     broadcastState(_event.sender);
     return result;
   });
@@ -376,26 +410,72 @@ function setupIpc() {
   });
 
   ipcMain.handle('ball:reset-position', () => resetBallPosition());
+
+  ipcMain.handle('panel:drag-start', () => {
+    if (!panelWin) return;
+    panelDragState = {
+      startBounds: panelWin.getBounds(),
+      startCursor: screen.getCursorScreenPoint(),
+    };
+  });
+
+  ipcMain.handle('panel:drag-move', () => {
+    if (!panelDragState || !panelWin) return;
+    const cursor = screen.getCursorScreenPoint();
+    const pos = clampPanelPos({
+      x: panelDragState.startBounds.x + (cursor.x - panelDragState.startCursor.x),
+      y: panelDragState.startBounds.y + (cursor.y - panelDragState.startCursor.y),
+    });
+    panelWin.setBounds({ ...pos, width: panelDragState.startBounds.width, height: panelDragState.startBounds.height });
+  });
+
+  ipcMain.handle('panel:drag-end', () => {
+    if (panelDragState && panelWin) persistPanelPos(clampPanelPos(panelWin.getBounds()));
+    panelDragState = null;
+  });
+}
+
+function watchSyncDir() {
+  try {
+    syncWatcher = fs.watch(store.syncDir, (_eventType, filename) => {
+      if (filename && filename !== 'data.json') return;
+      clearTimeout(syncWatchTimer);
+      syncWatchTimer = setTimeout(() => {
+        try {
+          const res = store.reloadFromDisk();
+          if (res.changed) {
+            console.info('[sync] 检测到外部数据更新，已刷新');
+            broadcastState();
+          }
+        } catch (err) {
+          console.error('[sync] 重载失败:', err.message);
+        }
+      }, 300);
+    });
+    syncWatcher.on('error', (err) => console.error('[sync] 监听异常:', err.message));
+  } catch (err) {
+    console.error('[sync] 无法监听同步目录:', err.message);
+  }
 }
 
 app.whenReady().then(() => {
   if (process.platform === 'darwin') app.setActivationPolicy('accessory');
-  store = createStore(app.getPath('userData'));
+  store = createStore({ syncDir: SYNC_DIR, localDir: app.getPath('userData') });
   const state = store.load();
   registerShortcuts(state.settings.shortcut, state.settings.fullShortcut);
   setupIpc();
   createBall();
   createPanel();
   createTray();
+  watchSyncDir();
 });
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  if (syncWatcher) syncWatcher.close();
+  if (syncWatchTimer) clearTimeout(syncWatchTimer);
 });
 
 app.on('second-instance', () => {
-  if (panelWin) {
-    placePanelNearBall();
-    panelWin.showInactive();
-  }
+  if (panelWin) positionAndShowPanel();
 });

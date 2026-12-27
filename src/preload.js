@@ -27,4 +27,7 @@ contextBridge.exposeInMainWorld('desktop', {
   ballToggle: () => invoke('app:togglePanel'),
   ballQuit: () => invoke('app:quit'),
   ballResetPosition: () => invoke('ball:reset-position'),
+  panelDragStart: () => invoke('panel:drag-start'),
+  panelDragMove: () => invoke('panel:drag-move'),
+  panelDragEnd: () => invoke('panel:drag-end'),
 });
