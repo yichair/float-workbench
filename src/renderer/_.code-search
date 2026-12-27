@@ -1,0 +1,9 @@
+# Query: 要做什么
+# ContextLines: 1
+
+1 个结果 - 1 个文件
+
+float-workbench/src/renderer/index.html:
+  81          <div id="detailPanel" class="detail-panel hidden">
+  82:           <label>标题 <input name="title"　maxlength="200" /></label>
+  83            <input type="hidden" name="status" value="todo" />

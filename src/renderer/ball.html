@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 56px; height: 56px; overflow: hidden;
+      background: transparent; user-select: none;
+      -webkit-user-drag: none;
+    }
+    #ball {
+      width: 52px; height: 52px; margin: 2px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(145deg, #5b8cff, #7a5cff);
+      box-shadow: 0 6px 18px rgba(45, 70, 180, .38), inset 0 1px 1px rgba(255,255,255,.45);
+      border: 1px solid rgba(255,255,255,.35);
+      cursor: pointer;
+      transition: transform .14s ease, box-shadow .14s ease;
+    }
+    #ball:hover { transform: scale(1.06); box-shadow: 0 8px 24px rgba(45,70,180,.48); }
+    #ball:active, #ball.dragging { transform: scale(.94); }
+    svg { width: 26px; height: 26px; }
+  </style>
+</head>
+<body>
+  <div id="ball">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 6h16M4 12h10M4 18h7" />
+      <circle cx="18" cy="17" r="3" fill="#fff" stroke="none" />
+    </svg>
+  </div>
+  <script>
+    const api = window.desktop;
+    const ball = document.getElementById('ball');
+    let pressed = false, startX = 0, startY = 0, moved = 0;
+
+    ball.addEventListener('pointerdown', (e) => {
+      pressed = true; moved = 0;
+      startX = e.clientX; startY = e.clientY;
+      ball.classList.add('dragging');
+      ball.setPointerCapture(e.pointerId);
+      api.ballDragStart();
+    });
+
+    ball.addEventListener('pointermove', (e) => {
+      if (!pressed) return;
+      moved = Math.max(moved, Math.hypot(e.clientX - startX, e.clientY - startY));
+      if (moved > 3) api.ballDragMove();
+    });
+
+    ball.addEventListener('pointerup', async () => {
+      if (!pressed) return;
+      pressed = false;
+      ball.classList.remove('dragging');
+      await api.ballDragEnd();
+      if (moved < 5) api.ballToggle();
+    });
+  </script>
+</body>
+</html>
