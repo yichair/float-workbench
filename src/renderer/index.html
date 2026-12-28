@@ -23,6 +23,8 @@
       <button class="tab active" data-tab="today">日视图</button>
       <button class="tab" data-tab="projects">分组</button>
       <button class="tab" data-tab="all">全部</button>
+      <button class="tab" data-tab="notes">临时笔记</button>
+      <button class="tab" data-tab="phrases">常用语句</button>
       <div class="spacer"></div>
       <button class="btn primary sm" data-action="new-task">+ 新建任务</button>
     </nav>
@@ -161,6 +163,7 @@
               <div id="shortcutRows" class="shortcut-rows"></div>
               <input id="shortcutInput" type="hidden" />
               <input id="fullShortcutInput" type="hidden" />
+              <input id="phrasesShortcutInput" type="hidden" />
             </div>
           </div>
           <div class="settings-pane hidden" data-settings-pane="general">
@@ -179,6 +182,19 @@
             <button type="button" class="btn primary" data-action="save-settings">保存设置</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用确认弹窗 -->
+  <div id="confirmDialog" class="overlay hidden">
+    <div class="dialog confirm-dialog">
+      <strong id="confirmTitle">确认操作</strong>
+      <p id="confirmMessage" class="confirm-msg"></p>
+      <div class="drawer-actions">
+        <div class="spacer"></div>
+        <button type="button" class="btn" data-action="confirm-cancel">取消</button>
+        <button type="button" class="btn danger-solid" id="confirmOkBtn" data-action="confirm-ok">删除</button>
       </div>
     </div>
   </div>

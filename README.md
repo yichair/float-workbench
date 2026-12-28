@@ -21,11 +21,13 @@ FloatWorkbench 是一个常驻在屏幕之上的轻量工作台：它不进入 D
 | 功能 | 说明 |
 |---|---|
 | **悬浮常驻** | 置顶无边框浮层 + `accessory` 激活策略，不进 Dock / ⌘+Tab；悬浮球可拖拽、右键菜单；全局快捷键 `⌥Space` 呼出/收起，`Esc` 收起 |
-| **项目与分组** | 项目 CRUD（名称 / 颜色 / 归档），任务归属项目，支持按分组筛选与统计；删除项目时任务归入「未分组」 |
+| **项目与分组** | 项目 CRUD（名称 / 颜色 / 归档），任务归属项目，支持分组栏拖动排序、按分组筛选与统计；删除项目时任务归入「未分组」 |
 | **日视图 / 时间轴** | 日期导航，任务池拖拽到当日计划、卡片间排序、勾选完成；当日计划以 8:00–23:00 时间轴按小时展示，已过时段淡化，可点击卡片直接改时段 |
 | **月视图** | 按月总览有安排的日期，快速定位与跳转 |
 | **智能 / 批量录入** | 自然语言式快捷语法：`@分组`、`!重要` / `!一般`、`预期开始 日期`、`预期结束 日期`、`[进行中]`、`@今天/@明天/@后天`；批量模式每行一条一次入库 |
 | **需求正文** | 以 Markdown 原文保存，支持编辑 / 预览切换、列表 / 代码块 / 表格 |
+| **临时笔记** | 独立「临时笔记」tab，随手记录 Markdown 文本，输入即自动保存到同步目录的笔记文件并多端同步，支持编辑 / 预览与清空 |
+| **常用语句速查** | 「常用语句」tab 可浏览、搜索、复制和删除；全局快捷键 `Alt+P`（可在设置中修改）唤起悬浮列表，↑↓ 选择、关键字过滤、Enter 直接将内容键入唤起前光标所在的输入框（应用内精确插入，外部应用通过剪贴板自动粘贴），Esc 收起；语句存放在同步目录的语句文件中 |
 | **Markdown 导出** | 按「全部 / 当日计划 / 当前分组」导出 `.md` 文件或复制到剪贴板，可直接进笔记库或 Git |
 | **全屏工作台** | 一键切换到全屏窗口专注处理，关闭后回到悬浮态 |
 | **多端同步** | 数据落在坚果云等同步目录，两台电脑共享同一份任务数据（见下） |
@@ -37,6 +39,18 @@ FloatWorkbench 是一个常驻在屏幕之上的轻量工作台：它不进入 D
 - **跨天与跨度**：`startAt` / `endAt` 用于判断任务在某个日期是否有效，月视图与筛选据此展示；同一个任务可安排到多个日期，实现「连续几天推进」。
 - **快捷录入里的时间**：智能录入支持 `预期开始2026-12-30 预期结束2026-12-31` 以及 `@今天 / @明天 / @后天`，录入时即可把时间跨度带上，减少后续补录。
 
+## 技术栈
+
+| 层次 | 实现 |
+|---|---|
+| 桌面运行时 | Electron 45.8.2（Node.js >= 20，macOS），无打包工具、无构建步骤 |
+| 主进程 | Node.js 内置模块（`node:fs` / `node:path` / `node:crypto` / `node:os`）；`BrowserWindow` 无边框置顶浮层（悬浮球 / 面板 / 全屏三窗口）、`Tray`、`globalShortcut`、`fs.watch` |
+| 渲染进程 | 原生 HTML / CSS / JavaScript（`src/renderer/`），无前端框架；Markdown 预览为自研轻量渲染器，支持标题、列表、引用、代码块与行内格式 |
+| 进程通信 | `preload.js` 通过 `contextBridge` 暴露 `ipcRenderer.invoke` 接口；窗口启用 `contextIsolation`、关闭 `nodeIntegration` |
+| 数据存储与同步 | 纯文本 JSON（`data.json` + 本地 `local.json` / `sync-base.json`），原子写（临时文件 + rename）、三方合并、`fs.watch` 监听同步目录 |
+
+依赖极简：仅 `electron` 一个开发依赖，无运行时第三方包；npm 管理依赖与脚本。
+
 ## 运行
 
 ```bash
@@ -46,17 +60,31 @@ npm run start        # 启动（--dev 打开开发者工具）
 npm run check        # 语法检查
 ```
 
+根目录 `config.json` 可配置同步目录与各数据文件路径：
+
+```json
+{
+  "syncDir": "/Users/julyyliu/Nutstore Files/三端同步/待办数据",
+  "tempNoteFile": "notes.json",
+  "phrasesFile": "phrases.json"
+}
+```
+
+`syncDir` 可用 `WORKBENCH_SYNC_DIR` 环境变量临时覆盖；`tempNoteFile` 与 `phrasesFile` 支持相对 `syncDir` 的路径或绝对路径，默认分别为 `notes.json` 与 `phrases.json`。换客户端时只需修改 `syncDir`。
+
 macOS 上全局快捷键或输入监视可能需要系统授权；若 `⌥Space` 被占用，可在设置中修改。
 
 ## 数据存储与多端同步
 
 ### 数据格式与位置
 
-- **业务数据**：单个纯文本 JSON 文件 `data.json`，内容为 `{ version, projects, tasks, dailyPlans, planSlots }`，默认存放在同步目录：
+- **业务数据**：单个纯文本 JSON 文件 `data.json`，内容为 `{ version, projects, tasks, dailyPlans, planSlots }`，存放在 `config.json` 的 `syncDir` 指定的同步目录下（未配置时回退到 `~/Documents/三端同步/待办数据`）：
   ```
-  ~/Documents/三端同步/待办数据/data.json
+  <syncDir>/data.json
   ```
   首次启动会自动把旧版 `~/Library/Application Support/float-workbench/data.json` 迁移到此处。
+- **临时笔记**：独立的 `notes.json`（或 `config.json` 的 `tempNoteFile` 指定路径），内容为 `{ text, updatedAt }`，随同步目录一起多端同步。
+- **常用语句**：独立的 `phrases.json`（或 `config.json` 的 `phrasesFile` 指定路径），内容为字符串数组，随同步目录一起多端同步；旧版 `config.json` 的 `phrases` 与 `data.json` 的 `tempNote` 会在首次启动时自动迁移到这两个文件。
 - **设备相关设置**：悬浮球位置、快捷键、失焦收起等存放在本地 `~/Library/Application Support/float-workbench/local.json`，**不参与同步**，避免两台机器的屏幕/系统设置互相覆盖。
 - **临时与备份文件**：`.data.json.tmp` 用于原子写；`data.json.bak` 与三方合并基线 `sync-base.json` 均保存在本地目录，不污染同步目录。
 
@@ -70,9 +98,9 @@ macOS 上全局快捷键或输入监视可能需要系统授权；若 `⌥Space`
 
 ### 在另一台电脑上使用
 
-1. 安装并运行本应用，让坚果云把 `~/Documents/三端同步/待办数据` 设为同步文件夹。
-2. 若该电脑的同步目录路径不同，用环境变量指定（默认路径即上文地址）：
+1. 安装并运行本应用，让坚果云把同步目录设为同步文件夹。
+2. 修改根目录 `config.json` 的 `syncDir` 为该电脑上的同步目录路径（支持 `~` 开头）；临时覆盖也可用环境变量：
    ```bash
-   WORKBENCH_SYNC_DIR="/Users/<用户名>/Documents/三端同步/待办数据" npm run start
+   WORKBENCH_SYNC_DIR="/Users/<用户名>/Nutstore Files/三端同步/待办数据" npm run start
    ```
 3. 两台电脑指向同一份 `data.json` 即可共享任务数据。

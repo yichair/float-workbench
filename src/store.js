@@ -22,6 +22,7 @@ function defaultSettings() {
   return {
     shortcut: 'Alt+Space',
     fullShortcut: '',
+    phrasesShortcut: 'Alt+P',
     hideOnBlur: false,
     ballPos: null,
     panelPos: null,
@@ -115,6 +116,7 @@ function sanitize(raw) {
     settings: {
       shortcut: typeof settings.shortcut === 'string' && settings.shortcut ? settings.shortcut : 'Alt+Space',
       fullShortcut: typeof settings.fullShortcut === 'string' ? settings.fullShortcut : '',
+      phrasesShortcut: typeof settings.phrasesShortcut === 'string' ? settings.phrasesShortcut : 'Alt+P',
       hideOnBlur: Boolean(settings.hideOnBlur),
       ballPos: parsePos(settings.ballPos),
       panelPos: parsePos(settings.panelPos),
@@ -186,7 +188,18 @@ function mergeEntities(baseList, localList, remoteList) {
     }
     if (pick) out.push(pick);
   }
-  return out;
+  // 保留本地顺序（支持分组拖动排序），远端新增项按合并顺序补齐
+  const byId = new Map(out.map((e) => [e.id, e]));
+  const ordered = [];
+  const seen = new Set();
+  for (const item of Array.isArray(localList) ? localList : []) {
+    if (item && typeof item.id === 'string' && byId.has(item.id) && !seen.has(item.id)) {
+      ordered.push(byId.get(item.id));
+      seen.add(item.id);
+    }
+  }
+  for (const item of out) if (!seen.has(item.id)) ordered.push(item);
+  return ordered;
 }
 
 /** 三方合并「有序 id 列表」（dailyPlans[date]） */

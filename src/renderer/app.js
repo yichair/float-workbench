@@ -24,6 +24,8 @@ const ICONS = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
 };
 const icon = (name, cls = '') =>
   `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -31,8 +33,10 @@ const icon = (name, cls = '') =>
 let state;
 let meta;
 let saveTimer = null;
+let noteSaveTimer = null;
 let toastTimer = null;
 let draggedId = null;
+let draggedProjectId = null;
 let selectedColor = COLORS[0];
 
 const today = new Date();
@@ -50,6 +54,10 @@ const ui = {
   expandedCards: new Set(),
   editingRequirementId: null,
   settingsSection: 'shortcuts',
+  noteMode: 'edit',
+  phrases: [],
+  phrasesVisible: [],
+  phraseSearch: '',
   recordingShortcut: null,
   projectDialogFromTask: false,
   calendarCollapsed: true,
@@ -157,6 +165,23 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
+let confirmResolver = null;
+function askConfirm(title, message, okText = '删除') {
+  $('#confirmTitle').textContent = title;
+  $('#confirmMessage').textContent = message;
+  $('#confirmOkBtn').textContent = okText;
+  $('#confirmDialog').classList.remove('hidden');
+  return new Promise((resolve) => { confirmResolver = resolve; });
+}
+function closeConfirm(result) {
+  $('#confirmDialog').classList.add('hidden');
+  if (confirmResolver) {
+    const resolve = confirmResolver;
+    confirmResolver = null;
+    resolve(result);
+  }
+}
+
 async function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -250,6 +275,7 @@ function cardHtml(t, slot, opts = {}) {
     </div>
     <div class="card-actions">
       <button data-action="edit" data-id="${t.id}" title="编辑需求">${icon('edit')}</button>
+      <button class="danger-hover" data-action="delete-task" data-id="${t.id}" title="删除任务">${icon('trash')}</button>
       ${actionBtn}
     </div>
   </div>`;
@@ -328,7 +354,11 @@ function monthViewHtml() {
     const inMonth = d.getFullYear() === y && d.getMonth() === m;
     const isToday = ds === todayStr;
     const isSelected = ds === ui.date;
-    const dayTasks = tasks.filter((t) => taskCoversDate(t, ds));
+    const plannedIds = state.dailyPlans[ds] || [];
+    const dayTasks = [
+      ...plannedIds.map(taskOf).filter((t) => t && tasks.includes(t)),
+      ...tasks.filter((t) => taskCoversDate(t, ds) && !plannedIds.includes(t.id)),
+    ];
     const weekend = i % 7 >= 5 ? 'weekend' : '';
     const cls = ['month-cell', weekend, inMonth ? '' : 'other', isToday ? 'today' : '', isSelected ? 'selected' : ''].filter(Boolean).join(' ');
     const chips = dayTasks.slice(0, 3).map((t) => {
@@ -470,8 +500,8 @@ function sideProjectTabs(includeAll) {
   if (includeAll) {
     tabs.push(`<div class="side-tab-item"><button type="button" class="side-tab side-tab-all ${ui.projectFilter === 'all' ? 'active' : ''}" data-filter="all">全部分组</button></div>`);
   }
-  tabs.push(...state.projects.map((p) => `<div class="side-tab-item">
-    <button type="button" class="side-tab side-tab-project ${ui.projectFilter === p.id ? 'active' : ''}" data-filter="${p.id}" data-project-id="${p.id}" style="--tab-color:${p.color}" title="单击筛选，双击修改分组名">
+  tabs.push(...state.projects.map((p) => `<div class="side-tab-item" data-project-id="${p.id}">
+    <button type="button" draggable="true" class="side-tab side-tab-project ${ui.projectFilter === p.id ? 'active' : ''}" data-filter="${p.id}" data-project-id="${p.id}" style="--tab-color:${p.color}" title="单击筛选，双击修改分组名，拖动排序">
       <span class="tab-color" style="background:${p.color}"></span><span class="tab-label">${esc(p.name)}</span>${p.archived ? '<span class="tab-archived">归档</span>' : ''}
     </button>
   </div>`));
@@ -482,6 +512,19 @@ function sideProjectTabs(includeAll) {
   </div>`);
   tabs.push(`<button type="button" class="side-tab side-tab-add" data-action="new-project">＋ 新分组</button>`);
   return `<div class="side-tabs">${tabs.join('')}</div>`;
+}
+
+function reorderProjects(fromId, toId, after) {
+  const list = state.projects.slice();
+  const from = list.findIndex((p) => p.id === fromId);
+  if (from < 0 || fromId === toId) return false;
+  const [moved] = list.splice(from, 1);
+  const to = list.findIndex((p) => p.id === toId);
+  if (to < 0) return false;
+  list.splice(after ? to + 1 : to, 0, moved);
+  if (list.every((p, i) => p.id === state.projects[i].id)) return false;
+  state.projects = list;
+  return true;
 }
 
 function statusGroups(tasks) {
@@ -543,6 +586,90 @@ function renderAll() {
     ${sections || '<div class="empty-tip">暂无任务</div>'}`;
 }
 
+function noteMetaHtml(note) {
+  if (!note || !note.updatedAt) return '自动保存，随数据同步';
+  const d = new Date(note.updatedAt);
+  const t = Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12: false });
+  return `自动保存 · 上次编辑 ${esc(t)}`;
+}
+
+async function renderNotes() {
+  let note = { text: '', updatedAt: '' };
+  try { note = (await api.loadNote()) || note; } catch (_) {}
+  if (ui.tab !== 'notes') return;
+  const preview = ui.noteMode === 'preview';
+  $('#view').innerHTML = `
+    <div class="notes-view">
+      <div class="toolbar">
+        <div class="notes-head">
+          <strong>临时笔记</strong>
+        </div>
+        <div class="spacer"></div>
+        <div class="segmented">
+          <button type="button" class="seg ${preview ? '' : 'active'}" data-note-mode="edit">编辑</button>
+          <button type="button" class="seg ${preview ? 'active' : ''}" data-note-mode="preview">预览</button>
+        </div>
+        <button type="button" class="btn sm danger" data-action="clear-note" title="清空临时笔记">清空</button>
+      </div>
+      <textarea id="noteInput" class="note-input ${preview ? 'hidden' : ''}">${esc(note.text)}</textarea>
+      <div id="notePreview" class="md-preview note-preview ${preview ? '' : 'hidden'}">${preview ? (note.text.trim() ? renderMd(note.text) : '<span class="hint-text">暂无内容</span>') : ''}</div>
+      <div class="notes-foot" id="noteMeta">${noteMetaHtml(note)}</div>
+    </div>`;
+}
+
+function setNoteMode(on) {
+  ui.noteMode = on ? 'preview' : 'edit';
+  $$('[data-note-mode]').forEach((b) => b.classList.toggle('active', (b.dataset.noteMode === 'preview') === on));
+  const input = $('#noteInput');
+  const pv = $('#notePreview');
+  if (!input || !pv) return;
+  input.classList.toggle('hidden', on);
+  pv.classList.toggle('hidden', !on);
+  if (on) {
+    const text = input.value;
+    pv.innerHTML = text.trim() ? renderMd(text) : '<span class="hint-text">暂无内容</span>';
+  }
+}
+
+function renderPhrases() {
+  const shortcut = meta && meta.phrasesShortcut ? meta.phrasesShortcut : 'Alt+P';
+  $('#view').innerHTML = `
+    <div class="toolbar">
+      <div class="notes-head">
+        <strong>常用语句</strong>
+        <span class="hint-text">在 config.json 的 phrases 中配置 · ${esc(shortcut)} 快速唤起</span>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="search-box">${icon('search')}<input class="search-input" id="phraseSearchInput" placeholder="" value="${esc(ui.phraseSearch)}" /></div>
+    </div>
+    <div id="phraseList" class="phrase-list"></div>
+    <div class="notes-foot" id="phraseFoot"></div>`;
+  api.loadPhrases().then((list) => {
+    ui.phrases = Array.isArray(list) ? list : [];
+    renderPhrasesList();
+  }).catch(() => toast('常用语句加载失败'));
+}
+
+function renderPhrasesList() {
+  const box = $('#phraseList');
+  if (!box) return;
+  const q = ui.phraseSearch.trim().toLowerCase();
+  const list = q ? ui.phrases.filter((p) => p.toLowerCase().includes(q)) : ui.phrases;
+  ui.phrasesVisible = list;
+  box.innerHTML = list.length
+    ? list.map((p, i) => `<div class="phrase-row" data-index="${i}" title="${esc(p)}">
+        <span class="phrase-text">${esc(p)}</span>
+        <span class="phrase-ops">
+          <button type="button" class="phrase-op" data-action="copy-phrase" data-index="${i}" title="复制">${icon('copy')}</button>
+          <button type="button" class="phrase-op danger" data-action="delete-phrase" data-index="${i}" title="删除">${icon('trash')}</button>
+        </span>
+      </div>`).join('')
+    : '<div class="empty-tip">暂无匹配的常用语句，可在 config.json 的 phrases 中添加</div>';
+  const foot = $('#phraseFoot');
+  if (foot) foot.textContent = `共 ${ui.phrases.length} 条 · 点击图标复制或删除`;
+}
+
 function render() {
   closeAllSelectMenus();
   cleanupSelectMenus();
@@ -550,6 +677,8 @@ function render() {
   if (ui.tab === 'month') $('#view').innerHTML = monthViewHtml();
   else if (ui.tab === 'today') renderToday();
   else if (ui.tab === 'projects') renderProjects();
+  else if (ui.tab === 'notes') renderNotes();
+  else if (ui.tab === 'phrases') renderPhrases();
   else renderAll();
 }
 
@@ -823,6 +952,7 @@ async function exportCurrentView() {
 const SHORTCUT_DEFS = [
   { key: 'panel', input: '#shortcutInput', icon: 'keyboard', title: '呼出 / 收起悬浮面板', desc: '快速唤起工作台，不切换当前窗口', def: 'Alt+Space' },
   { key: 'full', input: '#fullShortcutInput', icon: 'expand', title: '打开全屏窗口', desc: '切换到全屏工作台', def: '' },
+  { key: 'phrases', input: '#phrasesShortcutInput', icon: 'search', title: '常用语句速查', desc: '唤起常用语句列表，↑↓ 选择并键入光标处', def: 'Alt+P' },
 ];
 function acceleratorFromEvent(e) {
   const parts = [];
@@ -872,6 +1002,7 @@ function renderSettingsSection(section) {
 function openSettings() {
   $('#shortcutInput').value = meta ? meta.accelerator : 'Alt+Space';
   $('#fullShortcutInput').value = meta && meta.fullShortcut ? meta.fullShortcut : '';
+  $('#phrasesShortcutInput').value = meta && meta.phrasesShortcut ? meta.phrasesShortcut : 'Alt+P';
   $('#hideOnBlur').checked = Boolean(state.settings.hideOnBlur);
   $('#settingsMsg').textContent = '';
   $('#settingsMsg').className = 'msg';
@@ -981,6 +1112,9 @@ function bindEvents() {
     const seg = e.target.closest('[data-mode]');
     if (seg) { setPreviewMode(seg.dataset.mode === 'preview'); return; }
 
+    const noteModeBtn = e.target.closest('[data-note-mode]');
+    if (noteModeBtn) { setNoteMode(noteModeBtn.dataset.noteMode === 'preview'); return; }
+
     const settingsNav = e.target.closest('[data-settings-section]');
     if (settingsNav) { renderSettingsSection(settingsNav.dataset.settingsSection); return; }
 
@@ -1001,13 +1135,47 @@ function bindEvents() {
 
     const el = e.target.closest('[data-action]');
     if (!el) {
+      if (e.target === $('#confirmDialog')) { closeConfirm(false); return; }
       if (!e.target.closest('#exportMenu')) $('#exportMenu').classList.add('hidden');
       return;
     }
     const action = el.dataset.action;
     const id = el.dataset.id;
 
+    if (action === 'confirm-cancel') { closeConfirm(false); return; }
+    if (action === 'confirm-ok') { closeConfirm(true); return; }
     if (action === 'export-view') { await exportCurrentView(); return; }
+    if (action === 'copy-phrase') {
+      const text = ui.phrasesVisible[Number(el.dataset.index)];
+      if (text) {
+        await api.copyPhrase(text);
+        toast('已复制到剪贴板');
+      }
+      return;
+    }
+    if (action === 'delete-phrase') {
+      const text = ui.phrasesVisible[Number(el.dataset.index)];
+      if (!text) return;
+      try {
+        ui.phrases = (await api.deletePhrase(text)) || [];
+        renderPhrasesList();
+        toast('已删除常用语句');
+      } catch (err) { toast('删除失败：' + err.message); }
+      return;
+    }
+    if (action === 'clear-note') {
+      const input = $('#noteInput');
+      if (input && input.value && !(await askConfirm('清空临时笔记', '确定清空临时笔记内容吗？此操作无法撤销。', '清空'))) return;
+      clearTimeout(noteSaveTimer);
+      const saved = await api.saveNote('');
+      if (input) input.value = '';
+      const pv = $('#notePreview');
+      if (pv && ui.noteMode === 'preview') pv.innerHTML = '<span class="hint-text">暂无内容</span>';
+      const meta = $('#noteMeta');
+      if (meta) meta.textContent = noteMetaHtml(saved);
+      toast('临时笔记已清空');
+      return;
+    }
     if (action === 'toggle-full') {
       if (isFull) api.closeFullWindow();
       else api.openFullWindow();
@@ -1106,10 +1274,16 @@ function bindEvents() {
     else if (action === 'edit') openTaskDrawer(id);
     else if (action === 'close-drawer') closeTaskDrawer();
     else if (action === 'delete-task') {
-      if (!confirm('确认删除该任务？')) return;
+      const t = taskOf(id);
+      if (!(await askConfirm('确认删除任务', `确定删除「${t ? t.title : '该任务'}」吗？此操作无法撤销。`, '删除'))) return;
       state.tasks = state.tasks.filter((t) => t.id !== id);
       for (const date of Object.keys(state.dailyPlans)) {
         state.dailyPlans[date] = state.dailyPlans[date].filter((x) => x !== id);
+        if (!state.dailyPlans[date].length) delete state.dailyPlans[date];
+      }
+      for (const date of Object.keys(state.planSlots)) {
+        delete state.planSlots[date][id];
+        if (!Object.keys(state.planSlots[date]).length) delete state.planSlots[date];
       }
       await saveNow(); closeTaskDrawer(); render(); toast('已删除任务');
     } else if (action === 'new-project') openProjectDialog(null);
@@ -1121,7 +1295,8 @@ function bindEvents() {
     else if (action === 'close-project-dialog') closeProjectDialog();
     else if (action === 'delete-project') {
       const pid = ui.editingProjectId;
-      if (!confirm('删除分组后，其任务会归入「未分组」，确认继续？')) return;
+      const p = projectOf(pid);
+      if (!(await askConfirm('确认删除分组', `删除分组「${p ? p.name : ''}」后，其任务会归入「未分组」，确认继续？`, '删除'))) return;
       state.tasks.forEach((t) => { if (t.projectId === pid) t.projectId = null; });
       state.projects = state.projects.filter((p) => p.id !== pid);
       if (ui.projectFilter === pid) ui.projectFilter = state.projects[0] ? state.projects[0].id : 'none';
@@ -1132,17 +1307,20 @@ function bindEvents() {
     else if (action === 'save-settings') {
       const panel = $('#shortcutInput').value.trim() || 'Alt+Space';
       const full = $('#fullShortcutInput').value.trim();
-      const res = await api.setShortcuts({ panel, full });
+      const phrases = $('#phrasesShortcutInput').value.trim() || 'Alt+P';
+      const res = await api.setShortcuts({ panel, full, phrases });
       meta = await api.getMeta();
       state.settings.hideOnBlur = $('#hideOnBlur').checked;
       state.settings.shortcut = meta.accelerator;
       state.settings.fullShortcut = meta.fullShortcut || '';
+      state.settings.phrasesShortcut = meta.phrasesShortcut || '';
       await saveNow();
       renderStatus();
       const msg = $('#settingsMsg');
       const errs = [];
       if (!res.panel.ok) errs.push('呼出快捷键未生效：' + res.panel.error);
       if (!res.full.ok) errs.push('全屏快捷键未生效：' + res.full.error);
+      if (!res.phrases.ok) errs.push('语句速查快捷键未生效：' + res.phrases.error);
       if (errs.length) { msg.className = 'msg'; msg.textContent = '设置已保存，但 ' + errs.join('；'); }
       else { msg.className = 'msg ok'; msg.textContent = '设置已保存，快捷键已生效'; }
     }
@@ -1156,6 +1334,9 @@ function bindEvents() {
       render();
       const box = $('#searchInput');
       if (box) { box.focus(); box.setSelectionRange(pos, pos); }
+    } else if (e.target.id === 'phraseSearchInput') {
+      ui.phraseSearch = e.target.value;
+      renderPhrasesList();
     } else if (e.target.id === 'quickInput') {
       renderQuickPreview();
     } else if (e.target.id === 'batchInput') {
@@ -1317,9 +1498,30 @@ function bindEvents() {
     toast('分组已保存');
   });
 
-  // 拖拽：今日计划区安排 / 排序，任务池移除安排
   const view = $('#view');
+  view.addEventListener('input', (e) => {
+    if (e.target.id !== 'noteInput') return;
+    const text = e.target.value;
+    clearTimeout(noteSaveTimer);
+    noteSaveTimer = setTimeout(async () => {
+      try {
+        const saved = await api.saveNote(text);
+        const meta = $('#noteMeta');
+        if (meta) meta.textContent = noteMetaHtml(saved);
+      } catch (err) { toast('笔记保存失败：' + err.message); }
+    }, 200);
+  });
+
+  // 拖拽：分组栏排序 / 今日计划区安排与排序 / 任务池移除安排
   view.addEventListener('dragstart', (e) => {
+    const projBtn = e.target.closest('.side-tab-project');
+    if (projBtn) {
+      draggedProjectId = projBtn.dataset.projectId;
+      e.dataTransfer.setData('text/plain', `project:${draggedProjectId}`);
+      e.dataTransfer.effectAllowed = 'move';
+      projBtn.classList.add('dragging');
+      return;
+    }
     if (e.target.closest('.card-expand, .card-inline-input, .card-inline-time-wrap')) { e.preventDefault(); return; }
     const card = e.target.closest('.task-card');
     if (!card) return;
@@ -1330,11 +1532,27 @@ function bindEvents() {
   });
   view.addEventListener('dragend', () => {
     draggedId = null;
+    draggedProjectId = null;
     $$('.dragging').forEach((x) => x.classList.remove('dragging'));
     $$('.drag-over').forEach((x) => x.classList.remove('drag-over'));
     $$('.drop-target').forEach((x) => x.classList.remove('drop-target'));
+    $$('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
   });
   view.addEventListener('dragover', (e) => {
+    if (draggedProjectId) {
+      const item = e.target.closest('.side-tab-item[data-project-id]');
+      if (item && item.dataset.projectId !== draggedProjectId) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = item.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        $$('.side-tab-item').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+        item.classList.add(after ? 'drop-after' : 'drop-before');
+      } else {
+        $$('.side-tab-item').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+      }
+      return;
+    }
     const zone = e.target.closest('.dropzone');
     if (!zone || !draggedId || zone.dataset.slot === 'readonly') return;
     e.preventDefault();
@@ -1348,6 +1566,23 @@ function bindEvents() {
     if (zone && !zone.contains(e.relatedTarget)) zone.classList.remove('drag-over');
   });
   view.addEventListener('drop', async (e) => {
+    if (draggedProjectId) {
+      const item = e.target.closest('.side-tab-item[data-project-id]');
+      if (!item) return;
+      e.preventDefault();
+      const fromId = draggedProjectId;
+      const toId = item.dataset.projectId;
+      const rect = item.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      draggedProjectId = null;
+      $$('.side-tab-item').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+      $$('.dragging').forEach((x) => x.classList.remove('dragging'));
+      if (reorderProjects(fromId, toId, after)) {
+        await saveNow();
+        render();
+      }
+      return;
+    }
     const zone = e.target.closest('.dropzone');
     if (!zone || !draggedId || zone.dataset.slot === 'readonly') return;
     e.preventDefault();
@@ -1382,6 +1617,12 @@ function bindEvents() {
   });
 
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && confirmResolver) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeConfirm(false);
+      return;
+    }
     if (e.target.classList.contains('card-inline-title')) {
       if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); return; }
       if (e.key === 'Escape') { e.stopPropagation(); ui.editingCard = null; render(); return; }
@@ -1446,9 +1687,36 @@ async function init() {
       }
       const validMonthIds = new Set([...state.projects.map((p) => p.id), 'none']);
       ui.monthProjectIds = ui.monthProjectIds.filter((id) => validMonthIds.has(id));
-      render();
+      const editingNote = ui.tab === 'notes' && ui.noteMode === 'edit'
+        && document.activeElement && document.activeElement.id === 'noteInput';
+      if (!editingNote) render();
+    });
+  }
+  if (api.onSideDataUpdated) {
+    api.onSideDataUpdated(() => {
+      const editingNote = document.activeElement && document.activeElement.id === 'noteInput';
+      if (ui.tab === 'notes' && !editingNote) renderNotes();
+      if (ui.tab === 'phrases') renderPhrases();
+    });
+  }
+  if (api.onPhraseInsert) {
+    api.onPhraseInsert(({ text, info }) => {
+      const inputs = $$('input, textarea');
+      const firstCls = info && info.cls ? String(info.cls).trim().split(/\s+/)[0] : '';
+      const el = inputs.find((x) => info && info.id && x.id === info.id)
+        || inputs.find((x) => info && info.name && x.getAttribute('name') === info.name)
+        || inputs.find((x) => firstCls && x.classList.contains(firstCls));
+      if (!el) return;
+      const start = Number.isFinite(info.start) ? Math.min(info.start, el.value.length) : el.value.length;
+      const end = Number.isFinite(info.end) ? Math.min(info.end, el.value.length) : start;
+      el.value = el.value.slice(0, start) + text + el.value.slice(end);
+      const pos = start + text.length;
+      el.focus();
+      try { el.setSelectionRange(pos, pos); } catch (_) {}
+      el.dispatchEvent(new Event('input', { bubbles: true }));
     });
   }
   if (meta && !meta.ok) toast(`快捷键 ${meta.accelerator} 未生效：${meta.error}`);
+  else if (meta && meta.phrasesShortcutOk === false) toast(`语句速查快捷键 ${meta.phrasesShortcut} 未生效：${meta.phrasesShortcutError}`);
 }
 init();

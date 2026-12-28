@@ -10,6 +10,25 @@ contextBridge.exposeInMainWorld('desktop', {
   exportMarkdown: (options) => invoke('export:markdown', options),
   exportMarkdownText: (options) => invoke('export:markdownText', options),
   copyMarkdown: (options) => invoke('export:clipboard', options),
+  togglePhrases: () => invoke('phrases:toggle'),
+  loadNote: () => invoke('note:load'),
+  saveNote: (text) => invoke('note:save', text),
+  onSideDataUpdated: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('side-data:updated', listener);
+    return () => ipcRenderer.removeListener('side-data:updated', listener);
+  },
+  loadPhrases: () => invoke('phrases:load'),
+  deletePhrase: (text) => invoke('phrases:delete', text),
+  copyPhrase: (text) => invoke('phrases:copy', text),
+  insertPhrase: (text) => invoke('phrases:insert', text),
+  onPhraseInsert: (cb) => {
+    const listener = (_event, payload) => cb(payload);
+    ipcRenderer.on('phrases:insert-text', listener);
+    return () => ipcRenderer.removeListener('phrases:insert-text', listener);
+  },
+  closePhrases: () => invoke('phrases:close'),
+  resizePhrases: (height) => invoke('phrases:resize', height),
   togglePanel: () => invoke('app:togglePanel'),
   hidePanel: () => invoke('app:hidePanel'),
   openFullWindow: () => invoke('app:openFullWindow'),
