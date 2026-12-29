@@ -46,6 +46,7 @@ const ui = {
   calYear: today.getFullYear(),
   calMonth: today.getMonth(),
   projectFilter: 'all',
+  priorityFilter: 'all', // 'all' | '1' 重要 | '2' 一般
   monthProjectIds: [], // 月视图分组多选；空数组表示全部分组
   search: '',
   editTaskId: null,
@@ -192,17 +193,37 @@ function scheduleSave() {
   saveTimer = setTimeout(() => saveNow().catch((e) => toast('保存失败：' + e.message)), 200);
 }
 
+function matchesPriority(t) {
+  return ui.priorityFilter === 'all' || String(t.priority || 2) === ui.priorityFilter;
+}
 function matchesFilter(t) {
   if (ui.projectFilter !== 'all' && t.projectId !== (ui.projectFilter === 'none' ? null : ui.projectFilter)) return false;
+  if (!matchesPriority(t)) return false;
   const q = ui.search.trim().toLowerCase();
   if (!q) return true;
   return [t.title, t.requirement].join(' ').toLowerCase().includes(q);
 }
+/** 新任务若在当前的分组 / 优先级 / 搜索筛选之外，清除筛选，避免保存后看似「没保存」 */
+function revealNewTasks(tasks) {
+  if (tasks.every((t) => matchesFilter(t))) return false;
+  ui.search = '';
+  ui.priorityFilter = 'all';
+  ui.projectFilter = 'all';
+  return true;
+}
 function matchesMonthFilter(t) {
   if (ui.monthProjectIds.length && !ui.monthProjectIds.includes(t.projectId || 'none')) return false;
+  if (!matchesPriority(t)) return false;
   const q = ui.search.trim().toLowerCase();
   if (!q) return true;
   return [t.title, t.requirement].join(' ').toLowerCase().includes(q);
+}
+function priorityFilterHtml() {
+  return `<div class="prio-filter" title="按优先级筛选">${[
+    ['all', '全部'],
+    ['1', '重要'],
+    ['2', '一般'],
+  ].map(([v, label]) => `<button type="button" class="prio-filter-btn ${ui.priorityFilter === v ? 'active' : ''}" data-priority-filter="${v}">${label}</button>`).join('')}</div>`;
 }
 
 function hexToRgba(hex, a) {
@@ -254,8 +275,10 @@ function cardHtml(t, slot, opts = {}) {
   const groupTag = `<span class="group-tag" style="background:${hexToRgba(color, 0.16)};color:${color};border-color:${hexToRgba(color, 0.32)}">${esc(p ? p.name : '未分组')}</span>`;
   const prioHtml = `<button type="button" class="pill p${t.priority} pill-btn" data-action="cycle-priority" data-id="${t.id}" title="点击切换重要 / 一般">${PRIORITY[t.priority]}</button>`;
 
+  // 时间与分组仅在展开时展示
   const expandHtml = expanded
-    ? `<div class="card-expand markdown-body ${editingReq ? 'editing' : ''}" draggable="false" ${editingReq ? '' : `data-action="edit-requirement" data-id="${t.id}" title="点击编辑需求正文"`}>
+    ? `<div class="card-meta">${timeHtml}${groupTag}</div>
+      <div class="card-expand markdown-body ${editingReq ? 'editing' : ''}" draggable="false" ${editingReq ? '' : `data-action="edit-requirement" data-id="${t.id}" title="点击编辑需求正文"`}>
         ${editingReq
           ? `<textarea class="card-req-edit" data-id="${t.id}" placeholder="输入需求正文（Markdown）…">${esc(t.requirement)}</textarea>`
           : (t.requirement.trim() ? renderMd(t.requirement) : '<span style="opacity:.6">点击补充需求正文…</span>')}
@@ -266,14 +289,10 @@ function cardHtml(t, slot, opts = {}) {
     <input type="checkbox" class="check" data-action="toggle-done" data-id="${t.id}" ${t.status === 'done' ? 'checked' : ''} />
     <div class="card-body">
       ${titleRow}
-      <div class="card-meta">
-        ${timeHtml}
-        ${groupTag}
-        ${prioHtml}
-      </div>
       ${expandHtml}
     </div>
     <div class="card-actions">
+      ${prioHtml}
       <button data-action="edit" data-id="${t.id}" title="编辑需求">${icon('edit')}</button>
       <button class="danger-hover" data-action="delete-task" data-id="${t.id}" title="删除任务">${icon('trash')}</button>
       ${actionBtn}
@@ -380,7 +399,8 @@ function monthViewHtml() {
       <button type="button" class="cal-nav cal-today" data-action="cal-today" title="回到本月">今</button>
       <button type="button" class="cal-nav" data-action="cal-next" title="下个月">›</button>
       <div class="spacer"></div>
-      <div class="search-box" style="max-width:190px">${icon('search')}<input class="search-input" id="searchInput" placeholder="" value="${esc(ui.search)}" /></div>
+      ${priorityFilterHtml()}
+      <div class="search-box" style="max-width:150px">${icon('search')}<input class="search-input" id="searchInput" placeholder="搜索任务…" value="${esc(ui.search)}" /></div>
     </div>
     ${monthFilterBarHtml()}
     <div class="mc-grid">${weeks}${cells.join('')}</div>
@@ -474,9 +494,11 @@ function renderToday() {
       ${sideProjectTabs(true)}
       <div class="split-main">
         <div class="toolbar">
-          <div class="search-box">${icon('search')}<input class="search-input" id="searchInput" placeholder="" value="${esc(ui.search)}" /></div>
+          ${priorityFilterHtml()}
+          <div class="search-box">${icon('search')}<input class="search-input" id="searchInput" placeholder="搜索任务…" value="${esc(ui.search)}" /></div>
         </div>
         ${newTaskHereBtn()}
+        ${quickAddHtml()}
         <div class="dropzone" data-slot="pool">
           ${pool.length ? pool.map((t) => cardHtml(t, 'pool')).join('') : '<div class="empty-tip">没有可安排的任务</div>'}
         </div>
@@ -493,6 +515,40 @@ function newTaskHereBtn() {
   }
   const pid = ui.projectFilter === 'none' ? '' : ui.projectFilter;
   return `<button type="button" class="btn sm new-task-btn" data-action="new-task-in-project" data-project-id="${pid}">＋ 新建任务</button>`;
+}
+
+/** 快捷新建归属：选中某分组即归该分组，全部 / 全部分组 / 未分组视图归未分组 */
+function quickAddProjectId() {
+  if (ui.tab === 'all') return null;
+  const pid = ui.projectFilter;
+  return pid && pid !== 'all' && pid !== 'none' && projectOf(pid) ? pid : null;
+}
+function quickAddHtml() {
+  const pid = quickAddProjectId();
+  const label = pid ? (projectOf(pid)?.name || '未分组') : '未分组';
+  return `<div class="quick-add">
+    <span class="quick-add-plus">＋</span>
+    <input id="quickAddInput" class="quick-add-input" type="text" maxlength="200" autocomplete="off" placeholder="输入任务标题，回车快速新建…" />
+    <span class="quick-add-hint">${esc(label)} · 一般</span>
+  </div>`;
+}
+async function quickAddTask() {
+  const input = $('#quickAddInput');
+  const title = input ? input.value.trim() : '';
+  if (!title) return;
+  const ts = nowIso();
+  const task = {
+    id: uid(), createdAt: ts, updatedAt: ts,
+    title, projectId: quickAddProjectId(), status: 'todo', priority: 2,
+    tags: [], startAt: null, endAt: null, planStart: null, planEnd: null, requirement: '',
+  };
+  state.tasks.unshift(task);
+  await saveNow();
+  const revealed = revealNewTasks([task]);
+  render();
+  const next = $('#quickAddInput');
+  if (next) next.focus();
+  toast(revealed ? '已快速新建（已清除筛选以显示新任务）' : '已快速新建');
 }
 
 function sideProjectTabs(includeAll) {
@@ -544,15 +600,16 @@ function renderProjects() {
     <div class="split">
       ${sideProjectTabs(false)}
       <div class="split-main">
-        <div class="toolbar">
-          <div class="search-box">${icon('search')}<input class="search-input" id="searchInput" placeholder="" value="${esc(ui.search)}" /></div>
+        <div class="toolbar toolbar-main">
+          ${priorityFilterHtml()}
+          <div class="search-box">${icon('search')}<input class="search-input" id="searchInput" placeholder="搜索任务…" value="${esc(ui.search)}" /></div>
+          <div class="toolbar-actions">
+            ${newTaskHereBtn()}
+            <button type="button" class="btn sm export-view-btn" data-action="export-view" title="导出当前分组 Markdown">${icon('download')}<span>导出</span></button>
+          </div>
         </div>
-        <div class="toolbar">
-          ${newTaskHereBtn()}
-          <div class="spacer"></div>
-          <button type="button" class="btn sm export-view-btn" data-action="export-view" title="导出当前分组 Markdown">${icon('download')}<span>导出</span></button>
-        </div>
-        ${statusGroups(tasks) || '<div class="empty-tip">该范围暂无任务，点击右上角「+ 新建任务」录入</div>'}
+        ${quickAddHtml()}
+        ${statusGroups(tasks) || '<div class="empty-tip">该范围暂无任务，直接输入标题快速新建</div>'}
       </div>
     </div>`;
 }
@@ -579,10 +636,14 @@ function renderAll() {
     })
     .join('');
   $('#view').innerHTML = `
-    <div class="toolbar">
-      <div class="search-box">${icon('search')}<input class="search-input" id="searchInput" placeholder="" value="${esc(ui.search)}" /></div>
-      <button type="button" class="btn sm export-view-btn" data-action="export-view" title="导出全部 Markdown">${icon('download')}<span>导出</span></button>
+    <div class="toolbar toolbar-main">
+      ${priorityFilterHtml()}
+      <div class="search-box">${icon('search')}<input class="search-input" id="searchInput" placeholder="搜索任务…" value="${esc(ui.search)}" /></div>
+      <div class="toolbar-actions">
+        <button type="button" class="btn sm export-view-btn" data-action="export-view" title="导出全部 Markdown">${icon('download')}<span>导出</span></button>
+      </div>
     </div>
+    ${quickAddHtml()}
     ${sections || '<div class="empty-tip">暂无任务</div>'}`;
 }
 
@@ -634,17 +695,19 @@ function setNoteMode(on) {
 function renderPhrases() {
   const shortcut = meta && meta.phrasesShortcut ? meta.phrasesShortcut : 'Alt+P';
   $('#view').innerHTML = `
-    <div class="toolbar">
-      <div class="notes-head">
-        <strong>常用语句</strong>
-        <span class="hint-text">在 config.json 的 phrases 中配置 · ${esc(shortcut)} 快速唤起</span>
+    <div class="phrases-view">
+      <div class="toolbar">
+        <div class="notes-head">
+          <strong>常用语句</strong>
+          <span class="hint-text">在 phrases.json 中配置 · ${esc(shortcut)} 快速唤起</span>
+        </div>
       </div>
-    </div>
-    <div class="toolbar">
-      <div class="search-box">${icon('search')}<input class="search-input" id="phraseSearchInput" placeholder="" value="${esc(ui.phraseSearch)}" /></div>
-    </div>
-    <div id="phraseList" class="phrase-list"></div>
-    <div class="notes-foot" id="phraseFoot"></div>`;
+      <div class="toolbar">
+        <div class="search-box">${icon('search')}<input class="search-input" id="phraseSearchInput" placeholder="搜索常用语句…" value="${esc(ui.phraseSearch)}" /></div>
+      </div>
+      <div id="phraseList" class="phrase-list"></div>
+      <div class="notes-foot" id="phraseFoot"></div>
+    </div>`;
   api.loadPhrases().then((list) => {
     ui.phrases = Array.isArray(list) ? list : [];
     renderPhrasesList();
@@ -659,15 +722,55 @@ function renderPhrasesList() {
   ui.phrasesVisible = list;
   box.innerHTML = list.length
     ? list.map((p, i) => `<div class="phrase-row" data-index="${i}" title="${esc(p)}">
-        <span class="phrase-text">${esc(p)}</span>
+        <span class="phrase-text" data-action="edit-phrase" data-index="${i}" data-orig-index="${ui.phrases.indexOf(p)}" title="点击编辑">${esc(p)}</span>
         <span class="phrase-ops">
           <button type="button" class="phrase-op" data-action="copy-phrase" data-index="${i}" title="复制">${icon('copy')}</button>
           <button type="button" class="phrase-op danger" data-action="delete-phrase" data-index="${i}" title="删除">${icon('trash')}</button>
         </span>
       </div>`).join('')
-    : '<div class="empty-tip">暂无匹配的常用语句，可在 config.json 的 phrases 中添加</div>';
+    : '<div class="empty-tip">暂无匹配的常用语句，可在 phrases.json 中添加</div>';
   const foot = $('#phraseFoot');
-  if (foot) foot.textContent = `共 ${ui.phrases.length} 条 · 点击图标复制或删除`;
+  if (foot) foot.textContent = `共 ${ui.phrases.length} 条 · 点击文字编辑（Enter 换行，⌘/Ctrl+Enter 保存），点击图标复制或删除`;
+}
+
+function startPhraseEdit(origIndex, visIndex) {
+  const row = $(`.phrase-row[data-index="${visIndex}"]`);
+  const textEl = row && row.querySelector('.phrase-text');
+  if (!textEl) return;
+  const value = ui.phrases[Number(origIndex)];
+  if (typeof value !== 'string') return;
+  const startHeight = textEl.getBoundingClientRect().height;
+  const input = document.createElement('textarea');
+  input.className = 'phrase-edit-input';
+  input.rows = 1;
+  input.value = value;
+  textEl.replaceWith(input);
+  const autofit = () => {
+    input.style.height = 'auto';
+    input.style.height = Math.max(input.scrollHeight, startHeight) + 'px';
+  };
+  autofit();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const next = input.value.replace(/\r\n/g, '\n').trim();
+    if (save && next && next !== value) {
+      try {
+        ui.phrases = (await api.updatePhrase(Number(origIndex), next)) || ui.phrases;
+        toast('常用语句已更新');
+      } catch (err) { toast('保存失败：' + err.message); }
+    }
+    renderPhrasesList();
+  };
+  input.addEventListener('input', autofit);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
 }
 
 function render() {
@@ -1085,6 +1188,12 @@ function bindEvents() {
       render(); return;
     }
 
+    const prioFilter = e.target.closest('[data-priority-filter]');
+    if (prioFilter) {
+      ui.priorityFilter = prioFilter.dataset.priorityFilter;
+      render(); return;
+    }
+
     const filter = e.target.closest('[data-filter]');
     if (filter) {
       const pid = filter.dataset.projectId || null;
@@ -1145,6 +1254,10 @@ function bindEvents() {
     if (action === 'confirm-cancel') { closeConfirm(false); return; }
     if (action === 'confirm-ok') { closeConfirm(true); return; }
     if (action === 'export-view') { await exportCurrentView(); return; }
+    if (action === 'edit-phrase') {
+      startPhraseEdit(el.dataset.origIndex, el.dataset.index);
+      return;
+    }
     if (action === 'copy-phrase') {
       const text = ui.phrasesVisible[Number(el.dataset.index)];
       if (text) {
@@ -1256,10 +1369,20 @@ function bindEvents() {
       return;
     }
     else if (action === 'edit-requirement') {
+      const box = el.closest('.card-expand');
+      const startHeight = box ? box.getBoundingClientRect().height : 0;
       ui.editingRequirementId = id;
       render();
       const ta = $('.card-req-edit');
-      if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+      if (ta) {
+        if (startHeight) {
+          const cs = getComputedStyle(ta.parentElement);
+          const chrome = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+            + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+          ta.style.height = Math.max(19, startHeight - chrome) + 'px';
+        }
+        ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
       return;
     }
     else if (action === 'toggle-done') {
@@ -1344,6 +1467,8 @@ function bindEvents() {
     } else if (e.target.classList.contains('card-req-edit')) {
       const t = taskOf(e.target.dataset.id);
       if (t) { t.requirement = e.target.value; t.updatedAt = nowIso(); scheduleSave(); }
+      e.target.style.height = 'auto';
+      e.target.style.height = e.target.scrollHeight + 'px';
     }
   });
   document.addEventListener('focusout', (e) => {
@@ -1440,8 +1565,9 @@ function bindEvents() {
       state.tasks.unshift(...created);
       await saveNow();
       closeTaskDrawer();
+      const revealed = revealNewTasks(created);
       render();
-      toast(`已批量存入 ${created.length} 条任务`);
+      toast(`已批量存入 ${created.length} 条任务${revealed ? '（已清除筛选以显示新任务）' : ''}`);
       return;
     } else {
       const f = e.target.elements;
@@ -1459,15 +1585,17 @@ function bindEvents() {
       };
       if (!payload.title) return;
     }
+    const newTask = ui.editTaskId ? null : { id: uid(), createdAt: nowIso(), ...payload };
     if (ui.editTaskId) {
       Object.assign(taskOf(ui.editTaskId), payload);
     } else {
-      state.tasks.unshift({ id: uid(), createdAt: nowIso(), ...payload });
+      state.tasks.unshift(newTask);
     }
     await saveNow();
     closeTaskDrawer();
+    const revealed = newTask ? revealNewTasks([newTask]) : false;
     render();
-    toast('已保存');
+    toast(revealed ? '已保存（已清除筛选以显示新任务）' : '已保存');
   });
 
   $('#projectForm').addEventListener('submit', async (e) => {
@@ -1617,6 +1745,18 @@ function bindEvents() {
   });
 
   document.addEventListener('keydown', (e) => {
+    if (e.target.id === 'quickAddInput') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        quickAddTask().catch((err) => toast('新建失败：' + err.message));
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        e.target.value = ''; e.target.blur();
+        return;
+      }
+    }
     if (e.key === 'Escape' && confirmResolver) {
       e.preventDefault();
       e.stopPropagation();

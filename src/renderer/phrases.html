@@ -51,7 +51,8 @@
     .list::-webkit-scrollbar { width: 6px; }
     .list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
     .phrase {
-      padding: 8px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      padding: 7px 14px; white-space: pre-wrap; word-break: break-word; line-height: 1.45;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
       cursor: pointer; font-size: 13px; user-select: none;
     }
     .phrase:hover, .phrase.active { background: var(--accent); color: #fff; }
@@ -85,12 +86,14 @@
 
     function render() {
       list.innerHTML = filtered.length
-        ? filtered.map((p, i) => `<div class="phrase ${i === active ? 'active' : ''}" data-index="${i}" data-text="${esc(p)}" title="${esc(p)}">${esc(p)}</div>`).join('')
+        ? filtered.map((p, i) => `<div class="phrase ${i === active ? 'active' : ''}" data-index="${i}" data-text="${esc(p).replace(/\n/g, '&#10;')}" title="${esc(p)}">${esc(p)}</div>`).join('')
         : '<div class="empty">没有匹配的常用语句</div>';
       const el = list.querySelector('.phrase.active');
       if (el) el.scrollIntoView({ block: 'nearest' });
+      let contentHeight = 0;
+      for (const row of list.querySelectorAll('.phrase')) contentHeight += row.offsetHeight;
       const visible = Math.min(filtered.length || 1, 12);
-      api.resizePhrases && api.resizePhrases(90 + visible * 34);
+      api.resizePhrases && api.resizePhrases(90 + (contentHeight || visible * 34));
     }
 
     function reset() {

@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   loadPhrases: () => invoke('phrases:load'),
   deletePhrase: (text) => invoke('phrases:delete', text),
+  updatePhrase: (index, text) => invoke('phrases:update', { index, text }),
   copyPhrase: (text) => invoke('phrases:copy', text),
   insertPhrase: (text) => invoke('phrases:insert', text),
   onPhraseInsert: (cb) => {

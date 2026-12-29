@@ -487,6 +487,16 @@ function setupIpc() {
     if (i >= 0) list.splice(i, 1);
     return sideData.savePhrases(list);
   });
+  ipcMain.handle('phrases:update', (_event, payload) => {
+    const list = sideData.readPhrases();
+    const i = Number(payload && payload.index);
+    const text = payload && payload.text;
+    if (!Number.isInteger(i) || i < 0 || i >= list.length || typeof text !== 'string') return list;
+    const clean = text.trim();
+    if (!clean) return list;
+    list[i] = clean;
+    return sideData.savePhrases(list);
+  });
   ipcMain.handle('note:load', () => sideData.readNote());
   ipcMain.handle('note:save', (_event, text) => sideData.saveNote(text));
   ipcMain.handle('phrases:copy', (_event, text) => {
