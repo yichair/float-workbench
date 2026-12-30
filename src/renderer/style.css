@@ -477,7 +477,7 @@ button { cursor: pointer; border: 0; background: none; }
   border: 1px solid var(--border); background: var(--surface-2); font-size: 12px;
 }
 .md-preview h1, .md-preview h2, .md-preview h3 { margin: 8px 0 4px; font-size: 13px; }
-.md-preview p, .md-preview ul, .md-preview pre { margin: 5px 0; }
+.md-preview p, .md-preview ul, .md-preview pre { margin: 3px 0; }
 .md-preview ul { padding-left: 18px; }
 .md-preview pre { background: var(--surface); padding: 8px; border-radius: 6px; overflow-x: auto; }
 .md-preview code { font-family: ui-monospace, Menlo, monospace; }
@@ -591,20 +591,23 @@ button { cursor: pointer; border: 0; background: none; }
 /* 编辑态与展示态共用外观：不改边框颜色、不加内层边框、不产生高度跳动 */
 .card-expand.editing { cursor: text; }
 .card-req-edit {
-  display: block; width: 100%; padding: 0; border: 0; border-radius: 0;
+  display: block; width: 100%; padding: 3px 0 0; border: 0; border-radius: 0;
   background: transparent; outline: none; resize: none; overflow: hidden;
-  min-height: 1.6em;
+  min-height: calc(1.6em + 3px);
   font: inherit; color: var(--text); line-height: 1.6;
 }
 .markdown-body { font-size: 12px; line-height: 1.6; }
 .markdown-body h1, .markdown-body h2, .markdown-body h3 { margin: 8px 0 4px; font-size: 13px; }
-.markdown-body p, .markdown-body ul, .markdown-body pre { margin: 5px 0; }
+.markdown-body p, .markdown-body ul, .markdown-body pre { margin: 3px 0; }
 .markdown-body ul { padding-left: 18px; }
 .markdown-body pre { background: var(--surface); padding: 8px; border-radius: 6px; overflow-x: auto; }
 .markdown-body code { font-family: ui-monospace, Menlo, monospace; }
-.markdown-body blockquote { border-left: 3px solid var(--accent); padding-left: 8px; color: var(--muted); margin: 5px 0; }
-.markdown-body table { border-collapse: collapse; margin: 5px 0; font-size: 11.5px; }
+.markdown-body blockquote { border-left: 3px solid var(--accent); padding-left: 8px; color: var(--muted); margin: 3px 0; }
+.markdown-body table { border-collapse: collapse; margin: 3px 0; font-size: 11.5px; }
 .markdown-body th, .markdown-body td { border: 1px solid var(--border); padding: 3px 6px; text-align: left; }
+/* 列表内换行与浏览器自动闭合的空段落不产生空白 */
+.markdown-body ul br, .markdown-body p:empty,
+.md-preview ul br, .md-preview p:empty { display: none; }
 
 /* 左侧竖排分组 tab */
 .split { display: flex; align-items: stretch; gap: 12px; }
@@ -630,7 +633,22 @@ button { cursor: pointer; border: 0; background: none; }
 .side-tab .tab-color { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .side-tab .tab-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-tab .tab-archived { font-size: 9px; opacity: .7; }
-.side-tab.side-tab-all { --tab-color: var(--accent); }
+/* 侧栏「全部」：置顶的特殊入口 */
+.side-tab-item-all { margin-bottom: 6px; }
+.side-tab.side-tab-all {
+  --tab-color: var(--accent);
+  color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .2px;
+  background: var(--accent-soft);
+  transition: background .12s, color .12s;
+}
+.side-tab.side-tab-all .tab-color { width: 10px; height: 10px; background: var(--accent); }
+.side-tab.side-tab-all:hover { color: var(--accent); background: var(--accent-soft); }
+.side-tab.side-tab-all.active {
+  color: var(--accent);
+  background: linear-gradient(135deg, var(--accent-soft), rgba(122, 92, 255, .14));
+}
+.side-tab.side-tab-all.active .tab-color { background: var(--accent); }
+.side-tab.side-tab-all.active::before { display: none; }
 .side-tab.side-tab-add {
   flex: none; margin-top: 4px; padding: 7px 8px 7px 12px; font-weight: 600;
   color: var(--muted); background: transparent;

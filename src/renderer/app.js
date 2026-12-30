@@ -278,10 +278,10 @@ function cardHtml(t, slot, opts = {}) {
   // 时间与分组仅在展开时展示
   const expandHtml = expanded
     ? `<div class="card-meta">${timeHtml}${groupTag}</div>
-      <div class="card-expand markdown-body ${editingReq ? 'editing' : ''}" draggable="false" ${editingReq ? '' : `data-action="edit-requirement" data-id="${t.id}" title="点击编辑需求正文"`}>
+      <div class="card-expand markdown-body ${editingReq ? 'editing' : ''}" draggable="false" ${editingReq ? '' : `data-action="edit-requirement" data-id="${t.id}"`}>
         ${editingReq
-          ? `<textarea class="card-req-edit" data-id="${t.id}" placeholder="输入需求正文（Markdown）…">${esc(t.requirement)}</textarea>`
-          : (t.requirement.trim() ? renderMd(t.requirement) : '<span style="opacity:.6">点击补充需求正文…</span>')}
+          ? `<textarea class="card-req-edit" data-id="${t.id}">${esc(t.requirement)}</textarea>`
+          : (t.requirement.trim() ? renderMd(t.requirement) : '<span style="display:block;padding-top:3px;opacity:0">&nbsp;</span>')}
       </div>`
     : '';
   return `<div class="task-card ${t.status === 'done' ? 'done' : ''}" draggable="true" data-id="${t.id}" data-slot="${slot}" style="${tint}">
@@ -519,7 +519,6 @@ function newTaskHereBtn() {
 
 /** 快捷新建归属：选中某分组即归该分组，全部 / 全部分组 / 未分组视图归未分组 */
 function quickAddProjectId() {
-  if (ui.tab === 'all') return null;
   const pid = ui.projectFilter;
   return pid && pid !== 'all' && pid !== 'none' && projectOf(pid) ? pid : null;
 }
@@ -554,7 +553,7 @@ async function quickAddTask() {
 function sideProjectTabs(includeAll) {
   const tabs = [];
   if (includeAll) {
-    tabs.push(`<div class="side-tab-item"><button type="button" class="side-tab side-tab-all ${ui.projectFilter === 'all' ? 'active' : ''}" data-filter="all">全部分组</button></div>`);
+    tabs.push(`<div class="side-tab-item side-tab-item-all"><button type="button" class="side-tab side-tab-all ${ui.projectFilter === 'all' ? 'active' : ''}" data-filter="all"><span class="tab-color"></span>全部</button></div>`);
   }
   tabs.push(...state.projects.map((p) => `<div class="side-tab-item" data-project-id="${p.id}">
     <button type="button" draggable="true" class="side-tab side-tab-project ${ui.projectFilter === p.id ? 'active' : ''}" data-filter="${p.id}" data-project-id="${p.id}" style="--tab-color:${p.color}" title="单击筛选，双击修改分组名，拖动排序">
@@ -595,10 +594,15 @@ function statusGroups(tasks) {
 }
 
 function renderProjects() {
+  const side = sideProjectTabs(true);
+  if (ui.projectFilter === 'all') {
+    $('#view').innerHTML = `<div class="split">${side}<div class="split-main">${allGroupsHtml()}</div></div>`;
+    return;
+  }
   const tasks = state.tasks.filter(matchesFilter);
   $('#view').innerHTML = `
     <div class="split">
-      ${sideProjectTabs(false)}
+      ${side}
       <div class="split-main">
         <div class="toolbar toolbar-main">
           ${priorityFilterHtml()}
@@ -614,7 +618,7 @@ function renderProjects() {
     </div>`;
 }
 
-function renderAll() {
+function allGroupsHtml() {
   const tasks = state.tasks.filter(matchesFilter);
   const groups = [...state.projects, { id: null, name: '未分组', color: '#98a3b8' }];
   const sections = groups
@@ -635,7 +639,7 @@ function renderAll() {
         </div>`}`;
     })
     .join('');
-  $('#view').innerHTML = `
+  return `
     <div class="toolbar toolbar-main">
       ${priorityFilterHtml()}
       <div class="search-box">${icon('search')}<input class="search-input" id="searchInput" placeholder="搜索任务…" value="${esc(ui.search)}" /></div>
@@ -782,7 +786,7 @@ function render() {
   else if (ui.tab === 'projects') renderProjects();
   else if (ui.tab === 'notes') renderNotes();
   else if (ui.tab === 'phrases') renderPhrases();
-  else renderAll();
+  else renderProjects();
 }
 
 /* ---------- 智能录入解析 ---------- */
@@ -979,10 +983,11 @@ function renderMd(src) {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/^\s*[-*] (.*)$/gm, '<li>$1</li>')
-    .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m}</ul>`)
+    .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m.replace(/\n/g, '')}</ul>`)
     .replace(/^&gt; (.*)$/gm, '<blockquote>$1</blockquote>')
     .replace(/\n{2,}/g, '</p><p>')
-    .replace(/\n/g, '<br>');
+    .replace(/\n/g, '<br>')
+    .replace(/<br>(?=<(?:ul|h[1-3]|pre|blockquote)\b)/g, '');
   s = s.replace(/\u0000H(\d+)\u0000/g, (_, i) => holders[Number(i)]);
   return `<p>${s}</p>`;
 }
@@ -1168,11 +1173,6 @@ function bindEvents() {
     if (tab) {
       ui.tab = tab.dataset.tab;
       if (ui.tab === 'month') setCalMonthFromDate(ui.date);
-      if (ui.tab === 'projects' && ui.projectFilter === 'all') {
-        ui.projectFilter = state.projects[0] ? state.projects[0].id : 'none';
-      } else if (ui.tab === 'all') {
-        ui.projectFilter = 'all';
-      }
       render(); return;
     }
 
