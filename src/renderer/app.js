@@ -275,21 +275,21 @@ function cardHtml(t, slot, opts = {}) {
   const groupTag = `<span class="group-tag" style="background:${hexToRgba(color, 0.16)};color:${color};border-color:${hexToRgba(color, 0.32)}">${esc(p ? p.name : '未分组')}</span>`;
   const prioHtml = `<button type="button" class="pill p${t.priority} pill-btn" data-action="cycle-priority" data-id="${t.id}" title="点击切换重要 / 一般">${PRIORITY[t.priority]}</button>`;
 
-  // 时间与分组仅在展开时展示
+  // 时间与分组、需求正文仅在展开时展示；正文独占整行，避免被右侧操作区挤窄
   const expandHtml = expanded
-    ? `<div class="card-meta">${timeHtml}${groupTag}</div>
-      <div class="card-expand markdown-body ${editingReq ? 'editing' : ''}" draggable="false" ${editingReq ? '' : `data-action="edit-requirement" data-id="${t.id}"`}>
+    ? `<div class="card-expand markdown-body ${editingReq ? 'editing' : ''}" draggable="false" ${editingReq ? '' : `data-action="edit-requirement" data-id="${t.id}"`}>
         ${editingReq
           ? `<textarea class="card-req-edit" data-id="${t.id}">${esc(t.requirement)}</textarea>`
           : (t.requirement.trim() ? renderMd(t.requirement) : '<span style="display:block;padding-top:3px;opacity:0">&nbsp;</span>')}
       </div>`
     : '';
+  const metaHtml = expanded ? `<div class="card-meta">${timeHtml}${groupTag}</div>` : '';
   return `<div class="task-card ${t.status === 'done' ? 'done' : ''}" draggable="true" data-id="${t.id}" data-slot="${slot}" style="${tint}">
     <span class="dot" style="background:${color}" title="${esc(p ? p.name : '未分组')}"></span>
     <input type="checkbox" class="check" data-action="toggle-done" data-id="${t.id}" ${t.status === 'done' ? 'checked' : ''} />
     <div class="card-body">
       ${titleRow}
-      ${expandHtml}
+      ${metaHtml}
     </div>
     <div class="card-actions">
       ${prioHtml}
@@ -297,6 +297,7 @@ function cardHtml(t, slot, opts = {}) {
       <button class="danger-hover" data-action="delete-task" data-id="${t.id}" title="删除任务">${icon('trash')}</button>
       ${actionBtn}
     </div>
+    ${expandHtml}
   </div>`;
 }
 

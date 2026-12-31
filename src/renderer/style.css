@@ -280,7 +280,7 @@ button { cursor: pointer; border: 0; background: none; }
 
 /* 任务卡片 */
 .task-card {
-  display: flex; align-items: flex-start; gap: 7px;
+  display: flex; align-items: flex-start; flex-wrap: wrap; gap: 7px;
   padding: 5px 8px; border-radius: 9px;
   background: var(--surface); border: 1px solid var(--border);
   cursor: grab;
@@ -583,6 +583,8 @@ button { cursor: pointer; border: 0; background: none; }
 .bp-chips .qp-chip { font-size: 10px; padding: 1px 5px; }
 
 /* 卡片展开与 Markdown 内容 */
+/* 正文独占整行、贯穿卡片宽度，不受右侧操作区挤压 */
+.task-card > .card-expand { flex: 0 0 100%; width: 100%; margin-top: 1px; }
 .card-expand {
   margin-top: 8px; padding: 9px 10px; border-radius: 8px;
   background: var(--surface-2); border: 1px solid var(--border);
@@ -610,11 +612,11 @@ button { cursor: pointer; border: 0; background: none; }
 .md-preview ul br, .md-preview p:empty { display: none; }
 
 /* 左侧竖排分组 tab */
-.split { display: flex; align-items: stretch; gap: 12px; }
+.split { display: flex; align-items: stretch; gap: 6px; }
 .split-main { flex: 1; min-width: 0; }
 .side-tabs {
-  width: 148px; flex: none; display: flex; flex-direction: column; gap: 3px;
-  padding-right: 10px; border-right: 1px solid var(--border);
+  width: 120px; flex: none; display: flex; flex-direction: column; gap: 3px;
+  padding-right: 4px; border-right: 1px solid var(--border);
 }
 .side-tab-item { display: flex; align-items: stretch; width: 100%; border-radius: 8px; }
 .side-tab {
